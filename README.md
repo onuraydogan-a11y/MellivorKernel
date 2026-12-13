@@ -569,3 +569,38 @@ FINOPS_POSTGRES_BIN="$(pg_config --bindir)" FINOPS_LOAD_TEST=1 pytest -qs tests/
 It measures end-to-end decisions including connection setup and settlement
 for accepted requests. Use representative history sizes and network latency
 for deployment sizing.
+
+### FinOps monitoring and large histories
+
+Re-run `PostgresLedger.initialize()` as the schema owner in a maintenance
+window to create the attempt index on an existing database. Admission
+filters historical snapshots on the server and keeps unresolved liabilities
+across periods. Corrections and settlements load one attempt's revisions.
+Other Ledger implementations retain the full-history path.
+
+Poll outside the request path with a consumer-authorized scope.
+
+```python
+from datetime import UTC, datetime, timedelta
+
+from mellivor_kernel.finops.operations import alerts
+
+
+def poll(control, authorized_scope, last_success):
+    return alerts(
+        control,
+        authorized_scope,
+        since=last_success,
+        now=datetime.now(UTC),
+        overdue_after=timedelta(minutes=15),
+    )
+```
+
+Use overlapping UTC windows. Deduplicate by `alert.key` with distinct policy
+versions. Denials and thresholds use admission time. Overruns use the latest
+settlement or correction time. Overdue calls remain visible until resolved.
+Polling returns data only. Consumers own scheduling and delivery. See the
+[readiness review](docs/reviews/finops-readiness.md) and
+[ADR-0035](docs/adr/0035-finops-operations.md). Reproduce both benchmarks
+by running the PostgreSQL suite with `FINOPS_LOAD_TEST=1` and `-s` without
+the `-k` selector.

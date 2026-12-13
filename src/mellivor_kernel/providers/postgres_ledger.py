@@ -116,6 +116,9 @@ class PostgresLedger:
             db.execute("""CREATE INDEX IF NOT EXISTS mellivor_finops_tenant_idx
                         ON mellivor_finops_events (tenant,id)""")
 
+            db.execute("""CREATE INDEX IF NOT EXISTS mellivor_finops_attempt_idx
+                ON mellivor_finops_events(tenant, ((body->>'id') COLLATE "C"),id DESC)""")
+
     @staticmethod
     def _read(db: Database, tenant: str) -> list[Event]:
         rows = db.execute(
@@ -130,15 +133,42 @@ class PostgresLedger:
     def append(self, tenant: str, transition: Transition) -> None:
         with self._transaction() as db:
             self._lock(db, tenant)
-            event = transition(self._read(db, tenant))
-            if event is None:
-                return
-            if event.get("tenant") != tenant:
-                raise ValueError("Journal tenant mismatch")
-            db.execute(
-                _INSERT,
-                (tenant, json.dumps(event, default=str)),
-            )
+            self._write(db, tenant, transition(self._read(db, tenant)))
+
+    def append_scoped(
+        self, tenant: str, key: str, transition: Transition, *, since: datetime | None = None
+    ) -> None:
+        with self._transaction() as db:
+            self._lock(db, tenant)
+            if since is None:
+                rows = db.execute(
+                    """SELECT body FROM mellivor_finops_events
+                     WHERE tenant=%s AND (body->>'id') COLLATE "C"=%s ORDER BY id""",
+                    (tenant, key),
+                )
+            else:
+                rows = db.execute(
+                    """
+                    SELECT body FROM (
+                        SELECT DISTINCT ON ((body->>'id') COLLATE "C") body
+                        FROM mellivor_finops_events WHERE tenant=%s
+                        ORDER BY (body->>'id') COLLATE "C",id DESC
+                    ) latest
+                    WHERE (body->>'id') COLLATE "C"=%s
+                       OR body->>'state' IN ('pending','reserved')
+                       OR (body->>'state'<>'denied' AND (body->>'at')::timestamptz >= %s)
+                    """,
+                    (tenant, key, since),
+                )
+            self._write(db, tenant, transition([row[0] for row in rows]))
+
+    @staticmethod
+    def _write(db: Database, tenant: str, event: Event | None) -> None:
+        if event is None:
+            return
+        if event.get("tenant") != tenant:
+            raise ValueError("Journal tenant mismatch")
+        db.execute(_INSERT, (tenant, json.dumps(event, default=str)))
 
     @staticmethod
     def _lock(db: Database, tenant: str) -> None:

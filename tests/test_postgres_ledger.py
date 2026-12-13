@@ -285,3 +285,72 @@ def test_reject_corrupt_source(dsn: str, tmp_path: Path, state: str) -> None:
     with pytest.raises(ValueError):
         target.migrate_sqlite(path, "corrupt")
     assert not target.events("corrupt")
+
+
+@pytest.mark.skipif(os.getenv("FINOPS_LOAD_TEST") != "1", reason="Opt-in history benchmark")
+def test_large_history(dsn: str) -> None:
+    from statistics import median
+    from time import perf_counter
+
+    from mellivor_kernel.finops.ledger import Transition
+
+    store = backend(dsn)
+    tenant = "large"
+    budget = Budget(tenant, requests=100)
+
+    class FullHistory:
+        def events(self, tenant: str) -> list[Event]:
+            return store.events(tenant)
+
+        def append(self, tenant: str, transition: Transition) -> None:
+            store.append(tenant, transition)
+
+    old = Control(FullHistory(), (RATE,), (budget,))
+    new = Control(store, (RATE,), (budget,))
+    with psycopg.connect(dsn) as db:
+        db.execute("""INSERT INTO mellivor_finops_events(tenant,body)
+            SELECT 'large',jsonb_build_object('tenant','large','id',n::text,
+              'state',s,'amount','0.30','tokens',2,'currency','USD',
+              'at','2024-01-01T00:00:00+00:00','metadata',repeat('x',512))
+            FROM generate_series(1,5000) n CROSS JOIN
+             (VALUES ('reserved',1),('reported',2)) AS states(s,seq)
+            ORDER BY n,seq""")
+    for label, c in (("full", old), ("scoped", new)):
+        admissions = []
+        settlements = []
+        for i in range(5):
+            key = f"{label}-{i}"
+            start = perf_counter()
+            c.reserve(Account(tenant, "app"), key, "p", "m", "r", Usage(1, 2), NOW)
+            middle = perf_counter()
+            c.settle(tenant, key, Usage(1, 1))
+            admissions.append(1000 * (middle - start))
+            settlements.append(1000 * (perf_counter() - middle))
+        print(f"{label}: admit {median(admissions):.2f}ms settle {median(settlements):.2f}ms")
+    assert new.status(budget, NOW).requests == 10
+
+
+def test_old_pending_duplicate_and_week_boundary(dsn: str) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    tenant = "window"
+    budget = Budget(tenant, window="weekly", requests=2)
+    c = Control(backend(dsn), (replace(RATE, effective=NOW - timedelta(days=100)),), (budget,))
+
+    def reserve_at(key: str, days: int) -> None:
+        c.reserve(
+            Account(tenant, "app"), key, "p", "m", "r", Usage(1, 2), NOW - timedelta(days=days)
+        )
+
+    reserve_at("old", 40)
+    c.settle(tenant, "old", None)
+    reserve_at("yesterday", 1)
+    c.settle(tenant, "yesterday", Usage(0, 0))
+    with pytest.raises(Denied, match="Budget exceeded"):
+        reserve_at("blocked", 0)
+    c.correct(tenant, "old", "invoice", Usage(1, 1), Decimal(".1"))
+    with pytest.raises(Denied, match="Duplicate"):
+        reserve_at("old", 0)
+    reserve_at("today", 0)
+    assert c.status(budget, NOW).requests == 2

@@ -4,7 +4,8 @@ import json
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
-from typing import Any, Protocol
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
 
 type Event = dict[str, Any]
 type Transition = Callable[[list[Event]], Event | None]
@@ -13,6 +14,15 @@ type Transition = Callable[[list[Event]], Event | None]
 class Ledger(Protocol):
     def events(self, tenant: str) -> list[Event]: ...
     def append(self, tenant: str, transition: Transition) -> None: ...
+
+
+@runtime_checkable
+class ScopedLedger(Ledger, Protocol):
+    """Optional atomic reads. A cutoff requests admission history, otherwise all key revisions."""
+
+    def append_scoped(
+        self, tenant: str, key: str, transition: Transition, *, since: datetime | None = None
+    ) -> None: ...
 
 
 class SQLiteLedger:

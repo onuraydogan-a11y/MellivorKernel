@@ -1,12 +1,12 @@
 """Admission and projections over immutable attempt snapshots."""
 
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from mellivor_kernel.core.exceptions import KernelError
 
-from .ledger import Event, Ledger
+from .ledger import Event, Ledger, ScopedLedger
 from .pricing import Price, cost
 from .usage import Account, Usage
 
@@ -223,7 +223,12 @@ class Control:
                             return self._deny(event, "Budget exceeded")
             return event
 
-        self.ledger.append(account.tenant, admit)
+        if isinstance(self.ledger, ScopedLedger):
+            day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            since = min(day.replace(day=1), day - timedelta(days=day.weekday()))
+            self.ledger.append_scoped(account.tenant, key, admit, since=since)
+        else:
+            self.ledger.append(account.tenant, admit)
         if event["state"] == "denied":
             if event["reason"] == "Budget exceeded":
                 raise BudgetExceeded(event["reason"])
@@ -284,4 +289,7 @@ class Control:
                 raise Denied("Already settled")
             return event
 
-        self.ledger.append(tenant, change)
+        if isinstance(self.ledger, ScopedLedger):
+            self.ledger.append_scoped(tenant, key, change)
+        else:
+            self.ledger.append(tenant, change)

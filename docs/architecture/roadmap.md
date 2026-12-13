@@ -381,6 +381,7 @@ never for age, sprint count, marketing, research, or naming cleanup. See the
 ## Enterprise AI FinOps — P0 product-owner priority (2026-12-13)
 
 Status: experimental implementation under [ADR-0029](../adr/0029-finops.md).
+[Operational monitoring and scoped history reads](../adr/0035-finops-operations.md) are experimental. See the [readiness review](../reviews/finops-readiness.md) for remaining deployment gates.
 [Offline migration](../adr/0034-ledger-cutover.md) supports tenant-by-tenant cutover with digest verification.
 Managed synchronous dispatch, SQLite and [PostgreSQL accounting](../adr/0033-postgres-ledger.md), and text Bedrock Converse
 are available for evaluation. [Offline consumer checks](../reviews/enterprise-ai-finops-architecture-challenge.md#offline-integration-evidence-2026-12-13) cover Denge and Mellivor One. Live validation and rollout remain open.
