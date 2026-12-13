@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +25,8 @@ from mellivor_kernel.execution import (
     ToolLoopError,
     ToolLoopOptions,
 )
+from mellivor_kernel.finops import Account, Budget, Control, Price, SQLiteLedger, Usage
+from mellivor_kernel.finops.managed import ManagedProvider
 from mellivor_kernel.providers import (
     BaseProvider,
     ProviderCapabilities,
@@ -50,7 +55,7 @@ class _ScriptedProvider(BaseProvider):
         supports_tool_calls: bool = True,
         provider_name: str = "scripted",
     ) -> None:
-        super().__init__(ProviderConfiguration(provider_name=provider_name))
+        super().__init__(ProviderConfiguration(provider_name=provider_name, default_model="model"))
         self._responses = list(responses)
         self._supports = supports_tool_calls
         self._name = provider_name
@@ -112,13 +117,29 @@ def _calls(*calls: ToolCall, text: str = "") -> Mapping[str, object]:
     return {"text": text, "tool_calls": calls}
 
 
-def _harness(responses: list[Mapping[str, object]], **provider_kwargs: object) -> _Harness:
+def _harness(
+    responses: list[Mapping[str, object]],
+    *,
+    control: Control | None = None,
+    **provider_kwargs: object,
+) -> _Harness:
     tools = ToolRegistry()
     tools.register(EchoTool())
     tools.register(_FailingTool())
     providers = ProviderRegistry()
     provider = _ScriptedProvider(responses, **provider_kwargs)  # type: ignore[arg-type]
-    providers.register(provider)
+    providers.register(
+        provider
+        if control is None
+        else ManagedProvider(
+            provider,
+            control,
+            "r",
+            lambda: Account("t", "a", run="run"),
+            lambda _: Usage(10, 10),
+            single_attempt=True,
+        )
+    )
     bus = InMemoryEventBus()
     engine = ExecutionEngine(Dispatcher(tools, providers))
     loop = ToolCallLoop(engine, tools, providers, event_bus=bus)
@@ -323,3 +344,20 @@ def test_does_not_mutate_caller_messages() -> None:
 
     assert len(original) == 1
     assert len(result.messages) == 4
+
+
+def test_managed_rounds(tmp_path: Path) -> None:
+    ledger = SQLiteLedger(str(tmp_path / "ledger"))
+    rate = Price(
+        "scripted", "model", "r", datetime(2020, 1, 1, tzinfo=UTC), "1", Decimal(0), Decimal(0)
+    )
+    call = ToolCall(id="c1", name="echo", arguments={"message": "ping"})
+    h = _harness(
+        [_calls(call), _text("done")], control=Control(ledger, (rate,), (Budget("t", requests=1),))
+    )
+    result = h.loop.run(
+        "scripted", _USER, ["echo"], h.context, options=ToolLoopOptions(max_tokens=10)
+    )
+    assert not result.success
+    assert len(h.provider.requests) == 1
+    assert [e["state"] for e in ledger.events("t")] == ["reserved", "pending", "denied"]

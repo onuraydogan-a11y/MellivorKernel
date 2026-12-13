@@ -1,0 +1,146 @@
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from mellivor_kernel.finops import Account, Budget, Control, Denied, Price, SQLiteLedger, Usage
+from mellivor_kernel.finops.managed import ManagedProvider
+from mellivor_kernel.providers import ProviderConfiguration
+from mellivor_kernel.providers.bedrock import BedrockProvider
+
+
+@pytest.mark.parametrize("failure", [None, TimeoutError(), KeyboardInterrupt()])
+def test_converse(tmp_path: Path, failure: BaseException | None) -> None:
+    session = Mock()
+    sdk = session.client.return_value.converse
+    sdk.side_effect = failure
+    sdk.return_value = {
+        "output": {"message": {"content": [{"text": "private"}]}},
+        "usage": {"inputTokens": 2, "outputTokens": 0, "cacheReadInputTokens": 3},
+    }
+    provider = BedrockProvider(
+        ProviderConfiguration("bedrock", "m", extra={"region": "r"}), session=session
+    )
+    ledger = SQLiteLedger(str(tmp_path / "db"))
+    rate = Price("bedrock", "m", "r", datetime(2020, 1, 1, tzinfo=UTC), "v", Decimal(1), Decimal(2))
+    control = Control(ledger, (rate,), (Budget("t", requests=1),))
+    managed = ManagedProvider(
+        provider,
+        control,
+        "r",
+        lambda: Account("t", "app"),
+        lambda _: Usage(8, 9),
+        single_attempt=True,
+    )
+    request = {"messages": [{"role": "user", "content": "private"}], "max_tokens": 9}
+    if failure:
+        with pytest.raises(type(failure)):
+            managed.invoke(request)
+        assert ledger.events("t")[-1]["state"] == "pending"
+    else:
+        assert managed.invoke(request)["text"] == "private"
+        assert ledger.events("t")[-1]["amount"] == "5"
+    assert "private" not in str(ledger.events("t"))
+    assert not managed.check_health().healthy
+    with pytest.raises(Denied):
+        managed.invoke(request)
+    sdk.assert_called_once()
+    assert sdk.call_args.kwargs["modelId"] == "m"
+    assert session.client.call_args.kwargs["region_name"] == "r"
+
+
+def test_workflow_attempts(tmp_path: Path) -> None:
+    from mellivor_kernel.bootstrap import BootstrapBuilder
+    from mellivor_kernel.config import load_config
+    from mellivor_kernel.execution import (
+        Dispatcher,
+        ExecutionEngine,
+        ExecutionRequest,
+        ExecutionTarget,
+    )
+    from mellivor_kernel.workflow import (
+        Workflow,
+        WorkflowContext,
+        WorkflowDefinition,
+        WorkflowEngine,
+        WorkflowStep,
+    )
+
+    runtime = BootstrapBuilder(load_config({"MELLIVOR_ENVIRONMENT": "test"})).build()
+    request = ExecutionRequest(
+        target=ExecutionTarget.PROVIDER,
+        operation="bedrock",
+        payload={"messages": [{"role": "user", "content": "test"}], "max_tokens": 2},
+    )
+    workflow = Workflow(
+        definition=WorkflowDefinition(
+            name="metered",
+            steps=tuple(WorkflowStep(name=name, request=request) for name in ("one", "two")),
+        )
+    )
+    session = Mock()
+    session.client.return_value.converse.return_value = {
+        "output": {"message": {"content": [{"text": "ok"}]}},
+        "usage": {"inputTokens": 1, "outputTokens": 1},
+    }
+    raw = BedrockProvider(
+        ProviderConfiguration("bedrock", "m", extra={"region": "r"}), session=session
+    )
+    ledger = SQLiteLedger(str(tmp_path / "db"))
+    rate = Price("bedrock", "m", "r", datetime(2020, 1, 1, tzinfo=UTC), "v", Decimal(1), Decimal(2))
+    runtime.provider_registry.register(
+        ManagedProvider(
+            raw,
+            Control(ledger, (rate,), ()),
+            "r",
+            lambda: Account("t", "app", workflow=workflow.workflow_id),
+            lambda _: Usage(5, 2),
+            single_attempt=True,
+        )
+    )
+    engine = WorkflowEngine(
+        ExecutionEngine(Dispatcher(runtime.tool_registry, runtime.provider_registry))
+    )
+    assert engine.run(
+        workflow, WorkflowContext(execution_context=runtime.execution_context())
+    ).success
+    actual = [e for e in ledger.events("t") if e["state"] == "reported"]
+    assert len({e["id"] for e in actual}) == 2
+    assert all(e["workflow"] == workflow.workflow_id and e["amount"] == "3" for e in actual)
+
+
+def test_fail_closed_before_transport(tmp_path: Path) -> None:
+    from sqlite3 import OperationalError
+
+    session = Mock()
+    raw = BedrockProvider(
+        ProviderConfiguration("bedrock", "m", extra={"region": "r"}), session=session
+    )
+    ledger = SQLiteLedger(str(tmp_path / "db"))
+    control = Control(ledger, (), ())
+
+    def build(single: bool) -> ManagedProvider:
+        return ManagedProvider(
+            raw,
+            control,
+            "r",
+            lambda: Account("t", "app"),
+            lambda _: Usage(5, 2),
+            single_attempt=single,
+        )
+
+    with pytest.raises(Denied):
+        build(False)
+    managed = build(True)
+    with pytest.raises(Denied):
+        managed.invoke({"max_tokens": 2, "stream": True})
+    with pytest.raises(Denied):
+        managed.invoke({"max_tokens": 3})
+    with pytest.raises(Denied):
+        managed.invoke({"max_tokens": 2})
+    ledger.path = str(tmp_path / "missing" / "db")
+    with pytest.raises(OperationalError):
+        managed.invoke({"max_tokens": 2})
+    session.client.return_value.converse.assert_not_called()

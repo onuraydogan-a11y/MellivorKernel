@@ -17,6 +17,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from mellivor_kernel.finops.usage import Usage as NormalizedUsage
+from mellivor_kernel.finops.usage import observed
+
 if TYPE_CHECKING:
     # Real imports, so `anthropic.Anthropic`/`httpx.Request`/`httpx.Response`
     # resolve as types below. At runtime the `importorskip` calls in the
@@ -126,7 +129,12 @@ def test_successful_completion_returns_text_and_metadata() -> None:
     fake = _FakeClient(response=_make_message("hi there"))
     provider = ClaudeProvider(_config(), client=_as_client(fake))
 
-    result = provider.invoke({"prompt": "hello"})
+    token = observed.set(None)
+    try:
+        result = provider.invoke({"prompt": "hello"})
+        assert observed.get() == NormalizedUsage(10, 5)
+    finally:
+        observed.reset(token)
 
     assert result == {
         "text": "hi there",

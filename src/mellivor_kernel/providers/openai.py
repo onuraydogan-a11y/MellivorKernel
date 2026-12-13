@@ -24,6 +24,7 @@ from typing import cast
 import openai
 from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
+from mellivor_kernel.finops.usage import observed, report
 from mellivor_kernel.providers._chat_completions import (
     messages_to_chat,
     tool_calls_from_chat,
@@ -229,6 +230,23 @@ class OpenAIProvider(BaseProvider):
         tool_calls = tool_calls_from_chat(choice.message.tool_calls, error=OpenAIResponseError)
         if not text and not tool_calls:
             raise OpenAIResponseError("OpenAI response contained no text content.")
+        if observed.get() is None:
+            report(
+                getattr(completion.usage, "prompt_tokens", None),
+                getattr(completion.usage, "completion_tokens", None),
+                getattr(
+                    getattr(completion.usage, "prompt_tokens_details", None), "cached_tokens", 0
+                )
+                or 0,
+                getattr(
+                    getattr(completion.usage, "completion_tokens_details", None),
+                    "reasoning_tokens",
+                    0,
+                )
+                or 0,
+                inclusive_input=True,
+                inclusive_output=True,
+            )
         return {
             "text": text,
             "tool_calls": tool_calls,

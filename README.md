@@ -317,3 +317,68 @@ accepted into this repository — see
 ## License
 
 [MIT](LICENSE)
+
+## Experimental Enterprise AI FinOps
+
+[ADR-0029](docs/adr/0029-finops.md) covers synchronous generation through a
+managed provider. Existing registrations remain unmanaged. Install the
+`bedrock` extra for text Converse. Inject a customer-owned boto3 session from
+the deployment credential chain. No AWS keys belong in accounting metadata.
+
+```python
+from datetime import UTC, datetime
+from decimal import Decimal
+from mellivor_kernel.finops import Account, Budget, Control, Price, SQLiteLedger, Usage
+from mellivor_kernel.finops.managed import ManagedProvider
+from mellivor_kernel.providers import ProviderConfiguration
+from mellivor_kernel.providers.bedrock import BedrockProvider
+
+
+def register(registry, session, model, trusted_identity, estimate):
+    region = "us-east-1"
+    raw = BedrockProvider(
+        ProviderConfiguration("bedrock", model, extra={"region": region}), session=session
+    )
+    # Illustrative USD per token. Supply contractual prices before use.
+    rate = Price(
+        "bedrock",
+        model,
+        region,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        "example",
+        Decimal("0.00001"),
+        Decimal("0.00002"),
+    )
+    budget = Budget("tenant-1", spend=Decimal("100"))
+    control = Control(SQLiteLedger("usage.sqlite"), (rate,), (budget,))
+    registry.register(
+        ManagedProvider(raw, control, region, trusted_identity, estimate, single_attempt=True)
+    )
+    return control
+```
+
+Bind `trusted_identity()` to an authenticated request. Return an `Account`
+with opaque tenant, application and correlation IDs, including in workflow
+workers. Match the account field to the price for customer-specific rates.
+Supply `max_tokens` on every call and `ToolLoopOptions`. Return a conservative
+`Usage` bound from `estimate(payload)` including history, tools and premium
+categories. Cached reads and reasoning default to input and output rates,
+respectively. Cache writes default to input rates. Configure exceptions.
+Use one currency per control. Empty budgets enable accounting alone. With
+budgets configured, register a tenant-wide cap for baseline protection.
+Narrower rules apply cumulatively when their dimensions match. Only trusted
+code may provide an override callback returning an approval ID.
+
+Expose `control.status(budget, datetime.now(UTC))` and `control.export(budget)`
+after authorizing the scope. Export includes alerts, denials and successive
+snapshots. Never sum all snapshots. Use the latest per attempt. Pending
+liabilities carry forward across UTC periods. Resolve via `settle` with
+complete usage or `correct` with a unique invoice reference and absolute cost.
+Storage failure blocks admission. Investigate outstanding reservations after
+a crash or failed settlement before retrying. Each retry is a new attempt.
+
+Keep raw clients private. Verify injected transports disable internal retries
+before asserting single_attempt. Generation probes and streams are disabled.
+SQLite requires a protected local file shared by all writers. Use an atomic
+Ledger implementation for distributed deployments. Live Denge, Mellivor One
+and AWS validation remain pending.

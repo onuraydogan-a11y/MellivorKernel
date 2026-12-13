@@ -9,6 +9,7 @@ from collections.abc import Callable
 import httpx
 import pytest
 
+from mellivor_kernel.finops.usage import Usage, observed
 from mellivor_kernel.providers import (
     BaseProvider,
     ProviderConfiguration,
@@ -165,7 +166,12 @@ def test_default_max_tokens_and_missing_usage_normalize() -> None:
         seen.append(_json(request))
         return httpx.Response(200, json=_response(usage={}))
 
-    result = _provider(handler).invoke({"messages": [{"role": "user", "content": "Hello"}]})
+    token = observed.set(None)
+    try:
+        result = _provider(handler).invoke({"messages": [{"role": "user", "content": "Hello"}]})
+        assert observed.get() == Usage(None, None)
+    finally:
+        observed.reset(token)
 
     assert seen[0]["max_tokens"] == 1024
     assert result["prompt_tokens"] == 0

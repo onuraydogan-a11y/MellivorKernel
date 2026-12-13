@@ -24,6 +24,7 @@ from typing import cast
 import anthropic
 from anthropic.types import MessageParam, ToolParam
 
+from mellivor_kernel.finops.usage import observed, report
 from mellivor_kernel.providers.base import BaseProvider
 from mellivor_kernel.providers.capabilities import ProviderCapabilities
 from mellivor_kernel.providers.configuration import ProviderConfiguration
@@ -236,6 +237,13 @@ class ClaudeProvider(BaseProvider):
         )
         if not text and not tool_calls:
             raise ClaudeResponseError("Anthropic response contained no text content.")
+        if observed.get() is None:
+            report(
+                message.usage.input_tokens,
+                message.usage.output_tokens,
+                getattr(message.usage, "cache_read_input_tokens", 0) or 0,
+                writes=getattr(message.usage, "cache_creation_input_tokens", 0) or 0,
+            )
         return {
             "text": text,
             "tool_calls": tool_calls,

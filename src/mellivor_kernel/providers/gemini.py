@@ -31,6 +31,7 @@ import httpx
 from google import genai
 from google.genai import errors, types
 
+from mellivor_kernel.finops.usage import observed, report
 from mellivor_kernel.providers.base import BaseProvider
 from mellivor_kernel.providers.capabilities import ProviderCapabilities
 from mellivor_kernel.providers.configuration import ProviderConfiguration
@@ -279,6 +280,14 @@ class GeminiProvider(BaseProvider):
             usage.candidates_token_count if usage and usage.candidates_token_count else 0
         )
 
+        if observed.get() is None:
+            report(
+                getattr(usage, "prompt_token_count", None),
+                getattr(usage, "candidates_token_count", None),
+                getattr(usage, "cached_content_token_count", 0) or 0,
+                getattr(usage, "thoughts_token_count", 0) or 0,
+                inclusive_input=True,
+            )
         return {
             "text": text,
             "model": self._model,

@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from mellivor_kernel.finops.usage import Usage, observed
+
 if TYPE_CHECKING:
     # Real imports, so `genai.Client`/`httpx.TimeoutException` resolve as
     # types below. At runtime the `importorskip` calls in the `else`
@@ -145,7 +147,12 @@ def test_successful_completion_returns_text_and_metadata() -> None:
     fake = _FakeClient(response=_make_response("hi there"))
     provider = GeminiProvider(_config(), client=_as_client(fake))
 
-    result = provider.invoke({"messages": [{"role": "user", "content": "hello"}]})
+    token = observed.set(None)
+    try:
+        result = provider.invoke({"messages": [{"role": "user", "content": "hello"}]})
+        assert observed.get() == Usage(10, 5)
+    finally:
+        observed.reset(token)
 
     assert result == {
         "text": "hi there",

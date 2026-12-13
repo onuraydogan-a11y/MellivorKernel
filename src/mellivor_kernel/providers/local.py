@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from mellivor_kernel.finops.usage import observed, report
 from mellivor_kernel.providers._chat_completions import (
     messages_to_chat,
     tool_calls_from_chat,
@@ -245,6 +246,15 @@ def _normalize_response(response: httpx.Response) -> Mapping[str, object]:
         raise LocalResponseError("Local inference response field 'usage' must be an object.")
     prompt_tokens = _token_count(usage.get("prompt_tokens", 0), "prompt_tokens")
     completion_tokens = _token_count(usage.get("completion_tokens", 0), "completion_tokens")
+    if observed.get() is None:
+        report(
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+            detail_count(usage, "prompt_tokens_details", "cached_tokens"),
+            detail_count(usage, "completion_tokens_details", "reasoning_tokens"),
+            inclusive_input=True,
+            inclusive_output=True,
+        )
     return {
         "text": text,
         "tool_calls": tool_calls,
@@ -261,3 +271,8 @@ def _token_count(value: object, field_name: str) -> int:
             f"Local inference response usage field {field_name!r} must be a non-negative integer."
         )
     return value
+
+
+def detail_count(usage: Mapping[str, object], key: str, field: str) -> int:
+    details = usage.get(key)
+    return _token_count(details.get(field, 0), field) if isinstance(details, Mapping) else 0

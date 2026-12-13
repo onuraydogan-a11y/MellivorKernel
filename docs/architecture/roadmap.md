@@ -380,9 +380,9 @@ never for age, sprint count, marketing, research, or naming cleanup. See the
 
 ## Enterprise AI FinOps — P0 product-owner priority (2026-12-13)
 
-Status: approved roadmap priority; architecture challenge and implementation
-ADR pending. Not implemented or released. This is new consumer-driven work
-after Sprint 42, not a change to historical release scope.
+Status: experimental implementation under [ADR-0029](../adr/0029-finops.md).
+Managed synchronous dispatch, SQLite accounting and text Bedrock Converse
+are available for evaluation. Consumer validation and rollout remain open.
 
 Drivers: enterprise commercialization of Kernel-based solutions, centralized
 AI spend governance for corporate customers, and Denge and Mellivor One as

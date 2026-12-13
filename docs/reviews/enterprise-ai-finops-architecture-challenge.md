@@ -1,7 +1,7 @@
 # Enterprise AI FinOps architecture challenge
 
 Date: 2026-12-13
-Status: proposed architecture; implementation ADR and consumer validation pending.
+Status: reviewed in [ADR-0029](../adr/0029-finops.md). Consumer validation pending.
 
 ## Evidence and gaps
 
@@ -73,5 +73,5 @@ and UI do not belong in the headless Kernel.
 5. Add Bedrock adapter after core enforcement gates; expose consumer-facing
    queries for Studio and later cost-aware routing.
 
-No implementation, public API freeze, release number or production-readiness
+No public API freeze, release number or production-readiness
 claim is made by this review.
