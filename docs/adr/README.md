@@ -65,3 +65,4 @@ Small, local, easily reversible choices do not need an ADR.
 | [0033](0033-postgres-ledger.md) | Shared PostgreSQL ledger | Accepted (experimental) |
 | [0034](0034-ledger-cutover.md) | Offline tenant ledger cutover | Accepted (experimental) |
 | [0035](0035-finops-operations.md) | Bounded journal reads and operational alerts | Accepted (experimental) |
+| [0036](0036-settlement-recovery.md) | Recover interrupted settlements | Accepted (experimental) |

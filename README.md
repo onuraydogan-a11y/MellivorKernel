@@ -604,3 +604,44 @@ Polling returns data only. Consumers own scheduling and delivery. See the
 [ADR-0035](docs/adr/0035-finops-operations.md). Reproduce both benchmarks
 by running the PostgreSQL suite with `FINOPS_LOAD_TEST=1` and `-s` without
 the `-k` selector.
+
+### Interrupted settlement recovery
+
+[ADR-0036](docs/adr/0036-settlement-recovery.md) adds an optional failure
+sink. Supply `recovery=queue.enqueue` to each ManagedProvider, including
+every routing candidate. Use protected persistent storage independent of
+the primary. Never share one queue between deployments.
+
+```python
+from pathlib import Path
+
+from mellivor_kernel.finops.recovery import SQLiteRecovery
+
+
+def open_queue(protected_directory):
+    return SQLiteRecovery(Path(protected_directory) / "settlement-recovery.sqlite")
+
+
+def drain(queue, control, authorized_tenant):
+    return queue.replay(control, authorized_tenant, limit=100)
+```
+
+When admission fails, no model runs. If settlement fails after dispatch,
+the sink receives opaque identifiers and usage only. With recovery enabled,
+a storage interruption raises `SettlementInterrupted` with an attempt ID and
+a `queued` flag. ExecutionEngine callers receive a failed result. Disable
+outer retries. Never repeat the model call to repair accounting. A false
+flag requires immediate investigation of both stores. Validation failures
+and policy conflicts are not queued.
+
+After restoring connectivity, replay from each writer against the original
+Control and currency. Check `queue.pending(tenant)` across currencies.
+The first conflict stops a batch. Inspect that attempt before replaying
+other records individually with `attempt=...`. Successful delivery removes
+the queue entry. Unknown usage stays pending in the ledger until confirmed.
+A crash before enqueue can leave only the reservation. Continue monitoring
+overdue attempts independently. Drain queues before any storage cutover.
+
+For pool-backed PostgreSQL, install psycopg-pool separately and pass
+`pool.connection` to PostgresLedger. Configure finite acquisition, lock and
+statement timeouts. The pool lease ends before the external model call.

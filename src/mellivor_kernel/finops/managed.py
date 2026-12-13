@@ -10,6 +10,7 @@ from mellivor_kernel.providers.capabilities import ProviderCapabilities
 from mellivor_kernel.providers.health import ProviderHealthCheck
 
 from .control import Control, Denied, Route
+from .recovery import Settlement, SettlementInterrupted
 from .usage import Account, Usage, observed
 
 
@@ -27,6 +28,7 @@ class ManagedProvider(BaseProvider):
         estimate: Callable[[Mapping[str, object]], Usage],
         *,
         single_attempt: bool,
+        recovery: Callable[[Settlement], None] | None = None,
         override: Callable[[Account], str] | None = None,
     ):
         super().__init__(provider.configuration)
@@ -40,6 +42,7 @@ class ManagedProvider(BaseProvider):
         self._identity = identity
         self._estimate = estimate
         self._override = override
+        self._recovery = recovery
 
     @property
     def name(self) -> str:
@@ -83,6 +86,20 @@ class ManagedProvider(BaseProvider):
         )
         return key
 
+    def _settle(self, tenant: str, key: str, usage: Usage | None) -> None:
+        try:
+            self._control.settle(tenant, key, usage)
+        except (Denied, ValueError, CancelledError):
+            raise
+        except Exception:
+            if self._recovery is None:
+                raise
+            try:
+                self._recovery(Settlement(tenant, key, self._control.currency, usage))
+            except Exception as failure:
+                raise SettlementInterrupted(key, queued=False) from failure
+            raise SettlementInterrupted(key, queued=True) from None
+
     def _dispatch(
         self,
         account: Account,
@@ -96,7 +113,12 @@ class ManagedProvider(BaseProvider):
             reported = observed.get()
             usage = reported if isinstance(reported, Usage) else None
         except BaseException as exc:
-            self._control.settle(account.tenant, key, None)
+            try:
+                self._settle(account.tenant, key, None)
+            except Exception as failure:
+                if not isinstance(exc, Exception) or isinstance(exc, CancelledError):
+                    raise exc from failure
+                raise
             if (
                 isinstance(exc, Exception)
                 and not isinstance(exc, (Denied, CancelledError))
@@ -106,5 +128,5 @@ class ManagedProvider(BaseProvider):
             raise
         finally:
             observed.reset(token)
-        self._control.settle(account.tenant, key, usage)
+        self._settle(account.tenant, key, usage)
         return response

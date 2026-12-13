@@ -381,6 +381,7 @@ never for age, sprint count, marketing, research, or naming cleanup. See the
 ## Enterprise AI FinOps — P0 product-owner priority (2026-12-13)
 
 Status: experimental implementation under [ADR-0029](../adr/0029-finops.md).
+[Interrupted settlement recovery](../adr/0036-settlement-recovery.md) is opt-in. Local restart and pool tests pass. Multi-host failover remains open.
 [Operational monitoring and scoped history reads](../adr/0035-finops-operations.md) are experimental. See the [readiness review](../reviews/finops-readiness.md) for remaining deployment gates.
 [Offline migration](../adr/0034-ledger-cutover.md) supports tenant-by-tenant cutover with digest verification.
 Managed synchronous dispatch, SQLite and [PostgreSQL accounting](../adr/0033-postgres-ledger.md), and text Bedrock Converse

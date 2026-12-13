@@ -354,3 +354,130 @@ def test_old_pending_duplicate_and_week_boundary(dsn: str) -> None:
         reserve_at("old", 0)
     reserve_at("today", 0)
     assert c.status(budget, NOW).requests == 2
+
+
+def test_pool_exhaustion_and_reuse(dsn: str, tmp_path: Path) -> None:
+    from unittest.mock import Mock
+
+    from psycopg_pool import ConnectionPool, PoolTimeout
+
+    from mellivor_kernel.finops.managed import ManagedProvider
+    from mellivor_kernel.finops.recovery import SQLiteRecovery
+    from mellivor_kernel.finops.usage import report
+    from mellivor_kernel.providers import ProviderConfiguration
+
+    queue = SQLiteRecovery(tmp_path / "queue")
+    raw = Mock()
+    raw.name = "p"
+    raw.configuration = ProviderConfiguration("p", "m")
+    with ConnectionPool(dsn, min_size=1, max_size=1, timeout=0.25, open=False) as pool:
+        pool.wait(timeout=5)
+        control = Control(PostgresLedger(pool.connection), (RATE,), ())
+        provider = ManagedProvider(
+            raw,
+            control,
+            "r",
+            lambda: Account("pool", "app"),
+            lambda _: Usage(3, 2),
+            single_attempt=True,
+            recovery=queue.enqueue,
+        )
+        with pool.connection(), pytest.raises(PoolTimeout):
+            provider.invoke({"max_tokens": 2})
+        raw.invoke.assert_not_called()
+        assert not queue.pending("pool")
+
+        def answer(payload: object) -> dict[str, str]:
+            # Admission has returned the only lease before the external call.
+            with pool.connection() as db:
+                assert db.execute("SELECT 1").fetchone() == (1,)
+            report(1, 1)
+            return {"text": "ok"}
+
+        raw.invoke.side_effect = answer
+        assert provider.invoke({"max_tokens": 2})["text"] == "ok"
+        assert control.export(Budget("pool"))[-1]["state"] == "reported"
+
+
+def test_restart_after_generation(dsn: str, tmp_path: Path) -> None:
+    from unittest.mock import Mock
+
+    from mellivor_kernel.finops.managed import ManagedProvider
+    from mellivor_kernel.finops.recovery import SettlementInterrupted, SQLiteRecovery
+    from mellivor_kernel.finops.usage import report
+    from mellivor_kernel.providers import ProviderConfiguration
+
+    host = psycopg.conninfo.conninfo_to_dict(dsn)["host"]
+    assert isinstance(host, str) and host.startswith("/tmp/")
+    root = Path(host)
+    ctl = [str(Path(os.environ["FINOPS_POSTGRES_BIN"]) / "pg_ctl"), "-D", str(root / "data"), "-w"]
+    path = tmp_path / "queue"
+    queue = SQLiteRecovery(path)
+    raw = Mock()
+    raw.name = "p"
+    raw.configuration = ProviderConfiguration("p", "m")
+    tenant = "restart"
+    control = Control(backend(dsn), (RATE,), ())
+
+    def interrupt(payload: object) -> dict[str, str]:
+        report(1, 1)
+        subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
+        return {"text": "private"}
+
+    raw.invoke.side_effect = interrupt
+    provider = ManagedProvider(
+        raw,
+        control,
+        "r",
+        lambda: Account(tenant, "app"),
+        lambda _: Usage(3, 2),
+        single_attempt=True,
+        recovery=queue.enqueue,
+    )
+    try:
+        with pytest.raises(SettlementInterrupted) as caught:
+            provider.invoke({"max_tokens": 2})
+        assert caught.value.queued
+        with pytest.raises(psycopg.OperationalError):
+            provider.invoke({"max_tokens": 2})
+        assert queue.pending(tenant) == 1
+        raw.invoke.assert_called_once()
+    finally:
+        if not (root / "data" / "postmaster.pid").exists():
+            subprocess.run(
+                [*ctl, "-l", str(root / "server.log"), "-o", f"-k {root} -h ''", "start"],
+                check=True,
+            )
+    assert [e["state"] for e in backend(dsn).events(tenant)] == ["reserved"]
+    reopened = SQLiteRecovery(path)
+    assert reopened.replay(control, tenant) == 1
+    assert reopened.replay(control, tenant) == 0
+    assert [e["state"] for e in backend(dsn).events(tenant)] == ["reserved", "reported"]
+    assert control.status(Budget(tenant), datetime.now(UTC)).spend == Decimal(".3")
+    raw.invoke.assert_called_once()
+
+
+@pytest.mark.skipif(os.getenv("FINOPS_LOAD_TEST") != "1", reason="Opt-in pool contention test")
+def test_pooled_tenants(dsn: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from psycopg_pool import ConnectionPool
+
+    budgets = tuple(Budget(f"busy-{i}", requests=16) for i in range(4))
+    with ConnectionPool(dsn, min_size=2, max_size=8, timeout=10, open=False) as pool:
+        c = Control(PostgresLedger(pool.connection), (RATE,), budgets)
+
+        def issue(index: int) -> bool:
+            tenant = budgets[index % 4].tenant
+            try:
+                c.reserve(Account(tenant, "app"), str(index), "p", "m", "r", Usage(1, 2), NOW)
+            except Denied:
+                return False
+            c.settle(tenant, str(index), Usage(1, 1))
+            return True
+
+        with ThreadPoolExecutor(32) as workers:
+            assert sum(workers.map(issue, range(256))) == 64
+        for budget in budgets:
+            assert c.status(budget, NOW).requests == 16
+            assert c.status(budget, NOW).spend == Decimal("4.8")

@@ -42,3 +42,18 @@ tenant journal. Keep polling off the provider request path.
   for direct vision calls and independent tools. Validate real Bedrock IAM,
   region, transport retries and billed usage in an authorized staging account.
   Exercise the backup, cutover and recovery procedure before live traffic.
+
+## Local recovery evidence
+
+The disposable PostgreSQL tests exercise a controlled fast shutdown between
+generation and settlement. Admission during downtime fails. After restart
+the original reservation survives, a reopened SQLite queue delivers the
+reported counters and a second replay adds no charge. A separate simulated
+loss of commit acknowledgement confirms duplicate settlement safety.
+
+A saturated one-connection pool rejects admission without provider dispatch
+and serves requests again after release. In an opt-in run with 32 workers,
+eight connections and four tenants, 256 requests produced 16 accepted calls
+per tenant at the configured ceiling. These results cover a local cluster.
+They do not test abrupt host loss, replica promotion, network partitions,
+loss of both durable stores or production traffic distributions.
