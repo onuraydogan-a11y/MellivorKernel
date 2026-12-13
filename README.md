@@ -487,3 +487,42 @@ active workflow ID and propagates only the financial binding into parallel
 steps. For separately spawned workers, bind the account explicitly in the
 worker. See [ADR-0032](docs/adr/0032-finops-attribution.md) and the
 [consumer checks](docs/reviews/enterprise-ai-finops-architecture-challenge.md#offline-integration-evidence-2026-12-13).
+
+### Shared PostgreSQL ledger (experimental)
+
+Install the `postgres` extra and provision a dedicated database or trusted
+schema on one writable primary. Supply a factory returning a fresh psycopg 3
+connection or an idle pool lease with default tuple rows. Inject credentials
+through your deployment secret boundary. Configure connection, lock and
+statement timeouts. Use the same policies, prices, search path and database
+for all workers.
+
+```python
+from mellivor_kernel.finops import Control
+from mellivor_kernel.providers.postgres_ledger import PostgresLedger
+
+
+def provision(owner_connect):
+    PostgresLedger(owner_connect).initialize()
+
+
+def shared_control(runtime_connect, prices, budgets):
+    return Control(PostgresLedger(runtime_connect), prices, budgets)
+```
+
+Run provisioning once as schema owner. Grant runtime roles schema USAGE
+and SELECT, INSERT on `mellivor_finops_events`. Restrict direct table access
+to trusted services. Consumers must authorize tenant scopes. All writers
+must use the same transaction protocol in [ADR-0033](docs/adr/0033-postgres-ledger.md).
+A lock timeout stops admission before transport. If settlement fails,
+check the journal for an outstanding liability before retrying. Do not
+fall back to SQLite during an outage. Existing SQLite data is not migrated
+automatically. History scans are linear in tenant event count.
+
+Run the integration suite as a non-root user with PostgreSQL server
+binaries installed. The tests initialize a temporary cluster listening only
+on a private Unix socket. They skip when the binary directory is unset.
+
+```sh
+FINOPS_POSTGRES_BIN="$(pg_config --bindir)" pytest -q tests/test_postgres_ledger.py
+```

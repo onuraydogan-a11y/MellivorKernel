@@ -34,4 +34,7 @@ jobs:
         run: mypy
 
       - name: Pytest
-        run: pytest
+        run: |
+          export FINOPS_POSTGRES_BIN="$(pg_config --bindir)"
+          test -x "$FINOPS_POSTGRES_BIN/initdb"
+          pytest
