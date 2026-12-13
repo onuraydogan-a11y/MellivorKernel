@@ -82,3 +82,17 @@ def test_scopes_and_override(tmp_path: Path) -> None:
     with pytest.raises(Denied):
         c.reserve(A, "b", "p", "m", "r", Usage(1, 2), NOW)
     assert c.status(cap, NOW).requests == 1
+
+
+def test_correction_cannot_reopen_or_relabel(tmp_path: Path) -> None:
+    ledger = SQLiteLedger(str(tmp_path / "db"))
+    c = Control(ledger, (RATE,), ())
+    c.reserve(A, "1", "p", "m", "r", Usage(3, 4), NOW)
+    c.settle("tenant", "1", Usage(1, 1))
+    c.correct("tenant", "1", "rev1", Usage(1, 1), D(".25"))
+    with pytest.raises(ValueError):
+        c.correct("tenant", "1", "rev2", Usage(None, 1), D(".5"))
+    with pytest.raises(Denied):
+        Control(ledger, (), (), currency="EUR").correct("tenant", "1", "rev3", Usage(1, 1), D(".4"))
+    assert len(ledger.events("tenant")) == 3
+    assert c.status(Budget("tenant"), NOW).spend == D(".25")

@@ -373,7 +373,8 @@ Expose `control.status(budget, datetime.now(UTC))` and `control.export(budget)`
 after authorizing the scope. Export includes alerts, denials and successive
 snapshots. Never sum all snapshots. Use the latest per attempt. Pending
 liabilities carry forward across UTC periods. Resolve via `settle` with
-complete usage or `correct` with a unique invoice reference and absolute cost.
+complete usage or `correct` with complete counters, a unique invoice reference
+and absolute cost in the original currency.
 Storage failure blocks admission. Investigate outstanding reservations after
 a crash or failed settlement before retrying. Each retry is a new attempt.
 

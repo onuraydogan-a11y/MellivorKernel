@@ -144,3 +144,56 @@ def test_fail_closed_before_transport(tmp_path: Path) -> None:
     with pytest.raises(OperationalError):
         managed.invoke({"max_tokens": 2})
     session.client.return_value.converse.assert_not_called()
+
+
+def test_sdk_converse_contract(tmp_path: Path) -> None:
+    from importlib import import_module
+
+    session = import_module("boto3").Session(
+        aws_access_key_id="offline", aws_secret_access_key="offline"
+    )
+    region = "eu-west-1"
+    model = "amazon.nova-lite-v1:0"
+    raw = BedrockProvider(
+        ProviderConfiguration("bedrock", model, extra={"region": region}), session=session
+    )
+    rate = Price(
+        "bedrock",
+        model,
+        region,
+        datetime(2020, 1, 1, tzinfo=UTC),
+        "v1",
+        Decimal("0.1"),
+        Decimal("0.2"),
+    )
+    control = Control(SQLiteLedger(str(tmp_path / "db")), (rate,), (Budget("t", tokens=10),))
+    provider = ManagedProvider(
+        raw, control, region, lambda: Account("t", "a"), lambda _: Usage(6, 4), single_attempt=True
+    )
+    assert raw._client.meta.config.retries["total_max_attempts"] == 1
+    with import_module("botocore.stub").Stubber(raw._client) as stub:
+        stub.add_response(
+            "converse",
+            {
+                "output": {"message": {"role": "assistant", "content": [{"text": "ok"}]}},
+                "stopReason": "end_turn",
+                "metrics": {"latencyMs": 30},
+                "usage": {"inputTokens": 3, "outputTokens": 2, "totalTokens": 5},
+            },
+            {
+                "modelId": model,
+                "system": [{"text": "system"}],
+                "messages": [{"role": "user", "content": [{"text": "hello"}]}],
+                "inferenceConfig": {"maxTokens": 4},
+            },
+        )
+        result = provider.invoke(
+            {
+                "messages": [{"role": "user", "content": "hello"}],
+                "system": "system",
+                "max_tokens": 4,
+            }
+        )
+        assert result["text"] == "ok"
+        stub.assert_no_pending_responses()
+    assert control.status(Budget("t"), datetime.now(UTC)).spend == Decimal(".7")

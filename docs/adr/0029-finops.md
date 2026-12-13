@@ -29,3 +29,12 @@ implementation with equivalent isolation.
 Consumers authenticate callers, bind opaque IDs, version policies, constrain
 access to database files and own credentials. No content enters accounting.
 Bedrock uses an injected AWS session and Converse with one total SDK attempt.
+
+## Reconciliation review
+
+An incomplete invoice correction could previously append a pending snapshot
+over a settled amount. Reject incomplete counters before writing. Require the
+original currency when settling or correcting an attempt through a Control.
+Invoice references identify revisions per attempt. Replays are idempotent,
+and conflicting replays fail. Verify Converse against the installed AWS
+service model offline in addition to testing transport failures with mocks.

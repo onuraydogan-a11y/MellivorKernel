@@ -240,6 +240,7 @@ class Control:
     def correct(self, tenant: str, key: str, reference: str, usage: Usage, amount: Decimal) -> None:
         if not reference or not amount.is_finite() or amount < 0:
             raise ValueError("Invalid correction")
+        usage.counts()
         self._update(tenant, key, usage, reference, amount)
 
     def _update(
@@ -250,6 +251,8 @@ class Control:
             if not rows or rows[0]["state"] != "reserved":
                 raise Denied("Unknown reservation")
             first = rows[0]
+            if first["currency"] != self.currency:
+                raise Denied("Currency mismatch")
             event = dict(
                 first,
                 updated=datetime.now(UTC).isoformat(),
