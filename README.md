@@ -422,3 +422,46 @@ Failover after transport failure is disabled by default. Configure specific
 adapter exception classes only for workloads safe to repeat. An earlier
 timeout may still be billed. Its pending amount counts against the next
 admission. Cancellation and accounting failures stop the route.
+
+### Enterprise FinOps analytics
+
+Use [ADR-0031](docs/adr/0031-finops-analytics.md) reports on an authorized
+tenant and currency. Supply complete UTC dates with an exclusive end date.
+The report uses admission dates and the latest known cost per attempt.
+Corrections therefore restate past periods. Retain exported snapshots if
+you need to reproduce a prior accounting close.
+
+```python
+from datetime import date
+
+from mellivor_kernel.finops import Budget
+from mellivor_kernel.finops.analytics import analyze
+
+
+def cost_report(control, tenant):
+    scope = Budget(tenant, currency="USD")
+    report = analyze(
+        control,
+        scope,
+        date(2026, 11, 1),
+        date(2026, 12, 1),
+        group_by="cost_center",
+        horizon_days=31,
+        baseline_days=7,
+    )
+    return report.to_json()
+```
+
+Each allocation includes request count, confirmed tokens and cost for
+showback, the invoiced subset for chargeback, and separate pending count
+and exposure. An empty key means missing attribution. Invoice variance
+uses reported usage when available and otherwise flags an estimated basis.
+Use the attempt ID with the authorized ledger export to inspect revisions.
+Decimal amounts are strings in JSON.
+
+Forecasts extrapolate mean daily confirmed spend, including idle days.
+No confirmed attempts yields a null forecast. Outstanding calls can bias
+forecasts low. A spike must exceed the preceding rolling mean times
+`factor` (default 2) and meet `min_increase` (default zero). Configure a
+positive minimum for sparse traffic. Reports include daily totals and
+thresholds. Consumers own notification delivery and customer invoicing.

@@ -60,3 +60,4 @@ Small, local, easily reversible choices do not need an ADR.
 | [0028](0028-provider-tool-calling-and-execution-tool-loop.md) | Provider tool calling and execution-layer tool loop | Accepted |
 | [0029](0029-finops.md) | Provider attempt accounting and financial admission | Accepted (experimental) |
 | [0030](0030-cost-aware-routing.md) | Cost-aware routing over managed providers | Accepted (experimental) |
+| [0031](0031-finops-analytics.md) | Scoped cost analytics and invoice variance | Accepted (experimental) |
