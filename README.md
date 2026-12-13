@@ -382,3 +382,42 @@ before asserting single_attempt. Generation probes and streams are disabled.
 SQLite requires a protected local file shared by all writers. Use an atomic
 Ledger implementation for distributed deployments. Live Denge, Mellivor One
 and AWS validation remain pending.
+
+### Cost-aware routing
+
+[ADR-0030](docs/adr/0030-cost-aware-routing.md) adds an experimental logical
+provider. Compose managed providers with the same Control, identity callback
+and override resolver. Register the router under its own operation name.
+
+```python
+from mellivor_kernel.finops.routing import Candidate, RoutePolicy, Router
+
+
+def register_route(registry, primary, alternate):
+    policy = RoutePolicy(
+        version="eu-text-v1",
+        regions=frozenset({"eu-west-1"}),
+        required_labels=frozenset({"approved"}),
+        min_quality=85,
+        max_latency_ms=900,
+    )
+    targets = (
+        Candidate(primary, quality=95, latency_ms=800, labels=frozenset({"approved"})),
+        Candidate(alternate, quality=88, latency_ms=500, labels=frozenset({"approved"})),
+    )
+    registry.register(Router("eu-text", policy, targets, retryable=(TimeoutError,)))
+```
+
+Use trusted assessments and compatible message formats. Configure
+`require_vision`, `require_tools` and `min_context` for workloads that need
+them. Offering tools also activates tool filtering for that round. Each
+eligible provider supplies its own bound. The cheapest priced estimate
+wins, with ties resolved in declared order. A hard budget denial advances
+to the next eligible candidate. Each attempt must independently pass atomic
+admission at current rates. The route snapshot in scoped exports includes
+policy version, common ID, rank, eligible count, quoted amount and reason.
+
+Failover after transport failure is disabled by default. Configure specific
+adapter exception classes only for workloads safe to repeat. An earlier
+timeout may still be billed. Its pending amount counts against the next
+admission. Cancellation and accounting failures stop the route.

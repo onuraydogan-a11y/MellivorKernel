@@ -383,6 +383,8 @@ never for age, sprint count, marketing, research, or naming cleanup. See the
 Status: experimental implementation under [ADR-0029](../adr/0029-finops.md).
 Managed synchronous dispatch, SQLite accounting and text Bedrock Converse
 are available for evaluation. Consumer validation and rollout remain open.
+P1 cost-aware routing is experimental under [ADR-0030](../adr/0030-cost-aware-routing.md).
+Enterprise analytics remains planned.
 
 Drivers: enterprise commercialization of Kernel-based solutions, centralized
 AI spend governance for corporate customers, and Denge and Mellivor One as

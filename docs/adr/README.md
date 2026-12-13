@@ -59,3 +59,4 @@ Small, local, easily reversible choices do not need an ADR.
 | [0027](0027-embedding-and-vector-contracts-foundation.md) | Embedding and vector contracts foundation | Accepted |
 | [0028](0028-provider-tool-calling-and-execution-tool-loop.md) | Provider tool calling and execution-layer tool loop | Accepted |
 | [0029](0029-finops.md) | Provider attempt accounting and financial admission | Accepted (experimental) |
+| [0030](0030-cost-aware-routing.md) | Cost-aware routing over managed providers | Accepted (experimental) |

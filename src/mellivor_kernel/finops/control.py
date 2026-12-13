@@ -15,6 +15,20 @@ class Denied(KernelError):
     pass
 
 
+class BudgetExceeded(Denied):
+    """Admission rejected by a hard budget."""
+
+
+@dataclass(frozen=True)
+class Route:
+    id: str
+    policy: str
+    reason: str
+    rank: int
+    quoted: str
+    eligible: int
+
+
 @dataclass(frozen=True)
 class Budget:
     tenant: str
@@ -111,6 +125,33 @@ class Control:
         """Return chronological snapshots for an authorized scope, including decisions."""
         return [e for e in self.ledger.events(scope.tenant) if scope.matches(e)]
 
+    def _price(
+        self, account: Account, provider: str, model: str, region: str, now: datetime
+    ) -> Price | None:
+        prices = [
+            p
+            for p in self.prices
+            if (p.provider, p.model, p.region, p.currency, p.account)
+            == (provider, model, region, self.currency, account.account)
+            and p.effective <= now
+        ]
+        price = max(prices, key=lambda p: p.effective, default=None)
+        if price is None or sum(p.effective == price.effective for p in prices) != 1:
+            return None
+        return price
+
+    def quote(
+        self,
+        account: Account,
+        provider: str,
+        model: str,
+        region: str,
+        estimate: Usage,
+        now: datetime,
+    ) -> Decimal | None:
+        price = self._price(account, provider, model, region, now)
+        return cost(estimate, price.rates()) if price else None
+
     def reserve(
         self,
         account: Account,
@@ -122,20 +163,14 @@ class Control:
         now: datetime,
         *,
         override: str = "",
+        route: Route | None = None,
     ) -> None:
         if not all((account.tenant, account.application, key, provider, model, region, now.tzinfo)):
             raise Denied("Incomplete attribution")
         tokens = sum(estimate.counts())
         if not estimate.input or not estimate.output:
             raise Denied("Positive bounds required")
-        prices = [
-            p
-            for p in self.prices
-            if (p.provider, p.model, p.region, p.currency, p.account)
-            == (provider, model, region, self.currency, account.account)
-            and p.effective <= now
-        ]
-        price = max(prices, key=lambda p: p.effective, default=None)
+        price = self._price(account, provider, model, region, now)
         event: Event = dict(
             asdict(account),
             id=key,
@@ -153,12 +188,15 @@ class Control:
             policies=[],
         )
 
+        if route is not None:
+            event["route"] = asdict(route)
+
         def admit(history: list[Event]) -> Event:
             if any(e["id"] == key for e in history):
                 raise Denied("Duplicate attempt")
             if self.budgets and not any(b.tenant == account.tenant for b in self.budgets):
                 return self._deny(event, "No tenant policy")
-            if price is None or sum(p.effective == price.effective for p in prices) != 1:
+            if price is None:
                 return self._deny(event, "Missing or ambiguous price")
             rates = price.rates()
             amount = cost(estimate, rates)
@@ -187,6 +225,8 @@ class Control:
 
         self.ledger.append(account.tenant, admit)
         if event["state"] == "denied":
+            if event["reason"] == "Budget exceeded":
+                raise BudgetExceeded(event["reason"])
             raise Denied(event["reason"])
 
     @staticmethod
