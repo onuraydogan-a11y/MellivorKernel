@@ -1,6 +1,6 @@
 import pytest
 
-from mellivor_kernel._usage import TokenUsage
+from mellivor_kernel._usage import TokenUsage, normalize_provider_usage
 
 
 def test_known_usage() -> None:
@@ -27,3 +27,23 @@ def test_invalid_counter(value: object) -> None:
 def test_direct_negative_counter() -> None:
     with pytest.raises(ValueError):
         TokenUsage(-1, 0)
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini", "local"])
+def test_chat_provider_usage(provider: str) -> None:
+    assert normalize_provider_usage(
+        provider, {"prompt_tokens": 10, "completion_tokens": 2}
+    ) == TokenUsage(10, 2)
+    assert normalize_provider_usage(
+        provider, {"prompt_tokens": 0, "completion_tokens": 0}
+    ) == TokenUsage()
+
+
+def test_claude_usage_preserves_zero() -> None:
+    assert normalize_provider_usage(
+        "claude", {"input_tokens": 10, "output_tokens": 0}
+    ) == TokenUsage(10, 0)
+
+
+def test_unknown_provider_usage() -> None:
+    assert normalize_provider_usage("unknown", {"input_tokens": 10}) == TokenUsage()
