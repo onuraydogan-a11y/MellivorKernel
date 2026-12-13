@@ -49,7 +49,7 @@ def normalize_provider_usage(
     Treat their zero counters as unknown until adapters expose provenance.
     This is not sufficient for billing or hard budget enforcement.
     """
-    if provider == "claude":
+    if provider in {"claude", "bedrock"}:
         return TokenUsage.from_mapping(response)
     if provider in {"openai", "gemini", "local"}:
         input_tokens = _counter(response.get("prompt_tokens"))
