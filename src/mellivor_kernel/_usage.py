@@ -38,3 +38,21 @@ class TokenUsage:
             input_tokens=_counter(usage.get("input_tokens")),
             output_tokens=_counter(usage.get("output_tokens")),
         )
+
+
+def normalize_provider_usage(
+    provider: str, response: Mapping[str, object]
+) -> TokenUsage:
+    """Normalize existing adapter responses without changing public contracts.
+
+    OpenAI, Gemini and Local currently substitute zero for absent usage.
+    Treat their zero counters as unknown until adapters expose provenance.
+    This is not sufficient for billing or hard budget enforcement.
+    """
+    if provider == "claude":
+        return TokenUsage.from_mapping(response)
+    if provider in {"openai", "gemini", "local"}:
+        input_tokens = _counter(response.get("prompt_tokens"))
+        output_tokens = _counter(response.get("completion_tokens"))
+        return TokenUsage(input_tokens or None, output_tokens or None)
+    return TokenUsage()
