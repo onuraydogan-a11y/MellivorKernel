@@ -526,3 +526,46 @@ on a private Unix socket. They skip when the binary directory is unset.
 ```sh
 FINOPS_POSTGRES_BIN="$(pg_config --bindir)" pytest -q tests/test_postgres_ledger.py
 ```
+
+### Offline SQLite to PostgreSQL cutover
+
+[ADR-0034](docs/adr/0034-ledger-cutover.md) defines an experimental
+per-tenant transfer. Rehearse on a trusted backup first. Inventory tenants,
+take a consistent SQLite backup including committed WAL data, provision the
+target and stop every writer, including reconciliation jobs. Keep the old
+fleet fenced. Both preview and apply require write access for the SQLite
+lock and block writers across that file. Allow memory for full histories.
+
+```python
+from pathlib import Path
+
+
+def preview(target, source_path, tenant):
+    return target.migrate_sqlite(Path(source_path), tenant)
+
+
+def transfer(target, source_path, tenant, reviewed_digest):
+    return target.migrate_sqlite(Path(source_path), tenant, expected_digest=reviewed_digest)
+```
+
+Use a PostgresLedger as target. Review the preview's event count, outstanding
+attempt count and digest against the source. Supply that digest to transfer.
+The destination must be empty for that tenant or match exactly. Verify
+the resulting digest, outstanding liabilities and budget status for every
+currency before switching all traffic. Keep the original journal protected.
+The digest does not authenticate a backup or validate business correctness.
+
+After interruption or an ambiguous commit, repeat with the same digest while
+traffic remains stopped. An exact replay returns zero inserted events. On
+divergence, preserve both stores and reconcile manually. Resume SQLite only
+if PostgreSQL has accepted no new activity. Never silently switch back.
+
+Run the opt-in local contention benchmark with a disposable PostgreSQL server.
+
+```sh
+FINOPS_POSTGRES_BIN="$(pg_config --bindir)" FINOPS_LOAD_TEST=1 pytest -qs tests/test_postgres_ledger.py -k budget_load
+```
+
+It measures end-to-end decisions including connection setup and settlement
+for accepted requests. Use representative history sizes and network latency
+for deployment sizing.

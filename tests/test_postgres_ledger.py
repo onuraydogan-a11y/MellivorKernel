@@ -174,3 +174,114 @@ def test_lock_timeout_blocks_model(dsn: str) -> None:
             managed.invoke({"max_tokens": 2})
     raw.invoke.assert_not_called()
     assert ledger.events("timeout") == []
+
+
+def test_cutover_preserves_budget_and_history(dsn: str, tmp_path: Path) -> None:
+    from mellivor_kernel.finops import SQLiteLedger
+
+    target = backend(dsn)
+    path = tmp_path / "usage.sqlite"
+    tenant = "cutover"
+    budget = Budget(tenant, requests=2)
+    source = Control(SQLiteLedger(str(path)), (RATE,), (budget,))
+    for key in ("a", "b"):
+        source.reserve(Account(tenant, "app"), key, "p", "m", "r", Usage(1, 2), NOW)
+    source.settle(tenant, "a", Usage(1, 1))
+    source.correct(tenant, "a", "invoice", Usage(1, 1), Decimal(".23"))
+    source.settle(tenant, "b", None)
+    with pytest.raises(Denied):
+        source.reserve(Account(tenant, "app"), "c", "p", "m", "r", Usage(1, 2), NOW)
+    Control(source.ledger, (RATE,), ()).reserve(
+        Account("excluded", "app"), "a", "p", "m", "r", Usage(1, 2), NOW
+    )
+    before = source.export(budget)
+    preview = target.migrate_sqlite(path, tenant)
+    assert preview.events == 6 and preview.outstanding == 1 and preview.inserted == 0
+    assert not target.events(tenant)
+    result = target.migrate_sqlite(path, tenant, expected_digest=preview.digest)
+    assert result.inserted == 6
+    assert target.migrate_sqlite(path, tenant, expected_digest=preview.digest).inserted == 0
+    assert source.export(budget) == target.events(tenant) == before
+    assert not target.events("excluded")
+    migrated = Control(target, (RATE,), (budget,))
+    assert migrated.status(budget, NOW) == source.status(budget, NOW)
+    with pytest.raises(Denied):
+        migrated.reserve(Account(tenant, "app"), "d", "p", "m", "r", Usage(1, 2), NOW)
+    with pytest.raises(ValueError, match="diverg"):
+        target.migrate_sqlite(path, tenant, expected_digest=preview.digest)
+
+
+def test_snapshot_drift_and_rollback(dsn: str, tmp_path: Path) -> None:
+    from mellivor_kernel.finops import SQLiteLedger
+
+    target = backend(dsn)
+    tenant = "rollback"
+    path = tmp_path / "source"
+    source = Control(SQLiteLedger(str(path)), (RATE,), ())
+    source.reserve(Account(tenant, "app"), "key", "p", "m", "r", Usage(1, 2), NOW)
+    old = target.migrate_sqlite(path, tenant)
+    source.settle(tenant, "key", Usage(1, 1))
+    with pytest.raises(ValueError, match="changed"):
+        target.migrate_sqlite(path, tenant, expected_digest=old.digest)
+    current = target.migrate_sqlite(path, tenant)
+    with psycopg.connect(dsn) as db:
+        db.execute("""ALTER TABLE mellivor_finops_events ADD CONSTRAINT simulate_failure
+                       CHECK (tenant <> 'rollback' OR body->>'state' <> 'reported')""")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        target.migrate_sqlite(path, tenant, expected_digest=current.digest)
+    assert target.events(tenant) == []
+    assert len(source.ledger.events(tenant)) == 2
+    with psycopg.connect(dsn) as db:
+        db.execute("ALTER TABLE mellivor_finops_events DROP CONSTRAINT simulate_failure")
+    assert target.migrate_sqlite(path, tenant, expected_digest=current.digest).inserted == 2
+    assert target.events(tenant) == source.ledger.events(tenant)
+    with pytest.raises(ValueError, match="empty"):
+        target.migrate_sqlite(path, "missing")
+
+
+@pytest.mark.skipif(os.getenv("FINOPS_LOAD_TEST") != "1", reason="Opt-in contention benchmark")
+def test_budget_load(dsn: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from statistics import median, quantiles
+    from time import perf_counter
+
+    budget = Budget("load", spend=Decimal("32"))
+    c = Control(backend(dsn), (RATE,), (budget,))
+
+    def operation(i: int) -> tuple[bool, float]:
+        begin = perf_counter()
+        try:
+            c.reserve(Account("load", "app"), str(i), "p", "m", "r", Usage(1, 2), NOW)
+        except Denied:
+            return False, perf_counter() - begin
+        c.settle("load", str(i), Usage(1, 2))
+        return True, perf_counter() - begin
+
+    started = perf_counter()
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(operation, range(128)))
+    elapsed = perf_counter() - started
+    assert sum(ok for ok, _ in results) == 64
+    assert c.status(budget, NOW).spend == Decimal("32")
+    assert len(c.export(budget)) == 192
+    ms = [duration * 1000 for _, duration in results]
+    print(
+        f"128 decisions in {elapsed:.2f}s, {128 / elapsed:.1f}/s, "
+        f"p50 {median(ms):.1f}ms p95 {quantiles(ms, n=100, method='inclusive')[94]:.1f}ms"
+    )
+
+
+@pytest.mark.parametrize("state", ["reported", "reserved"])
+def test_reject_corrupt_source(dsn: str, tmp_path: Path, state: str) -> None:
+    from mellivor_kernel.finops import SQLiteLedger
+
+    path = tmp_path / "bad"
+    target = backend(dsn)
+    with pytest.raises(FileNotFoundError):
+        target.migrate_sqlite(path, "corrupt")
+    SQLiteLedger(str(path)).append(
+        "corrupt", lambda _: {"id": "x", "tenant": "corrupt", "state": state}
+    )
+    with pytest.raises(ValueError):
+        target.migrate_sqlite(path, "corrupt")
+    assert not target.events("corrupt")

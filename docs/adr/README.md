@@ -63,3 +63,4 @@ Small, local, easily reversible choices do not need an ADR.
 | [0031](0031-finops-analytics.md) | Scoped cost analytics and invoice variance | Accepted (experimental) |
 | [0032](0032-finops-attribution.md) | Request-scoped financial attribution | Accepted (experimental) |
 | [0033](0033-postgres-ledger.md) | Shared PostgreSQL ledger | Accepted (experimental) |
+| [0034](0034-ledger-cutover.md) | Offline tenant ledger cutover | Accepted (experimental) |
