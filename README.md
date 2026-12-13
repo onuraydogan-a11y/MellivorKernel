@@ -465,3 +465,25 @@ forecasts low. A spike must exceed the preceding rolling mean times
 `factor` (default 2) and meet `min_increase` (default zero). Configure a
 positive minimum for sparse traffic. Reports include daily totals and
 thresholds. Consumers own notification delivery and customer invoicing.
+
+### Request attribution for shared providers
+
+Pass `current_account` as the identity callback to ManagedProvider when
+registering it. Bind an account after authenticating the request, before
+starting the execution or tool loop. Use trusted opaque IDs.
+
+```python
+from mellivor_kernel.finops import Account
+from mellivor_kernel.finops.attribution import bind_account, current_account
+
+
+def run_request(tenant_id, app_id, request_id, execute):
+    with bind_account(Account(tenant_id, app_id, request=request_id)):
+        return execute()
+```
+
+The resolver fails closed outside the binding. WorkflowEngine adds the
+active workflow ID and propagates only the financial binding into parallel
+steps. For separately spawned workers, bind the account explicitly in the
+worker. See [ADR-0032](docs/adr/0032-finops-attribution.md) and the
+[consumer checks](docs/reviews/enterprise-ai-finops-architecture-challenge.md#offline-integration-evidence-2026-12-13).

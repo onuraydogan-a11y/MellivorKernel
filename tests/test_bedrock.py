@@ -51,7 +51,8 @@ def test_converse(tmp_path: Path, failure: BaseException | None) -> None:
     assert session.client.call_args.kwargs["region_name"] == "r"
 
 
-def test_workflow_attempts(tmp_path: Path) -> None:
+@pytest.mark.parametrize("parallel", [True, False])
+def test_workflow_attempts(tmp_path: Path, parallel: bool) -> None:
     from mellivor_kernel.bootstrap import BootstrapBuilder
     from mellivor_kernel.config import load_config
     from mellivor_kernel.execution import (
@@ -60,11 +61,13 @@ def test_workflow_attempts(tmp_path: Path) -> None:
         ExecutionRequest,
         ExecutionTarget,
     )
+    from mellivor_kernel.finops.attribution import bind_account, current_account
     from mellivor_kernel.workflow import (
         Workflow,
         WorkflowContext,
         WorkflowDefinition,
         WorkflowEngine,
+        WorkflowExecutionOptions,
         WorkflowStep,
     )
 
@@ -95,7 +98,7 @@ def test_workflow_attempts(tmp_path: Path) -> None:
             raw,
             Control(ledger, (rate,), ()),
             "r",
-            lambda: Account("t", "app", workflow=workflow.workflow_id),
+            current_account,
             lambda _: Usage(5, 2),
             single_attempt=True,
         )
@@ -103,12 +106,22 @@ def test_workflow_attempts(tmp_path: Path) -> None:
     engine = WorkflowEngine(
         ExecutionEngine(Dispatcher(runtime.tool_registry, runtime.provider_registry))
     )
-    assert engine.run(
-        workflow, WorkflowContext(execution_context=runtime.execution_context())
-    ).success
+    options = WorkflowExecutionOptions(parallel_groups=(("one", "two"),)) if parallel else None
+    with bind_account(Account("t", "app", run="r")):
+        assert engine.run(
+            workflow,
+            WorkflowContext(execution_context=runtime.execution_context()),
+            options=options,
+        ).success
+        assert current_account().workflow == ""
+    with pytest.raises(Denied):
+        current_account()
     actual = [e for e in ledger.events("t") if e["state"] == "reported"]
     assert len({e["id"] for e in actual}) == 2
-    assert all(e["workflow"] == workflow.workflow_id and e["amount"] == "3" for e in actual)
+    assert all(
+        e["workflow"] == workflow.workflow_id and e["run"] == "r" and e["amount"] == "3"
+        for e in actual
+    )
 
 
 def test_fail_closed_before_transport(tmp_path: Path) -> None:

@@ -61,3 +61,4 @@ Small, local, easily reversible choices do not need an ADR.
 | [0029](0029-finops.md) | Provider attempt accounting and financial admission | Accepted (experimental) |
 | [0030](0030-cost-aware-routing.md) | Cost-aware routing over managed providers | Accepted (experimental) |
 | [0031](0031-finops-analytics.md) | Scoped cost analytics and invoice variance | Accepted (experimental) |
+| [0032](0032-finops-attribution.md) | Request-scoped financial attribution | Accepted (experimental) |

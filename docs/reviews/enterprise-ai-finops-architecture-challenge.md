@@ -1,7 +1,7 @@
 # Enterprise AI FinOps architecture challenge
 
 Date: 2026-12-13
-Status: reviewed in [ADR-0029](../adr/0029-finops.md). Consumer validation pending.
+Status: reviewed in [ADR-0029](../adr/0029-finops.md). Offline consumer checks recorded below. Live validation pending.
 
 ## Evidence and gaps
 
@@ -75,3 +75,39 @@ and UI do not belong in the headless Kernel.
 
 No public API freeze, release number or production-readiness
 claim is made by this review.
+
+## Offline integration evidence, 2026-12-13
+
+The following checks ran against consumer source snapshots with the local
+Kernel checkout and [ADR-0032](../adr/0032-finops-attribution.md). Neither
+consumer repository was modified. These are integration observations from
+an isolated harness. They do not demonstrate deployment readiness.
+
+- Denge at `48b4721`, `server/app/ai.py` and `server/app/tools.py`. Supply
+  a managed LocalProvider to DengeAI and an empty data source. Run
+  estimate_meal with a synthetic JSON reply, then chat with a denge_gun
+  tool request and a final text reply. Observed output limits were 400,
+  1500 and 1500. The fourth attempt raised AIError before HTTP dispatch.
+  The separate photo analyzer bypasses the provider registry and needs
+  its own controls.
+- Mellivor One at `d04fb7f`, `app/services/ai_router_service.py` and
+  `app/core/tenant_context.py`. Bind a synthetic TenantContext, map its
+  tenant ID into Account and call route_prompt. Substitute bootstrap,
+  provider settings and permission services with test doubles backed by
+  a Kernel runtime, ExecutionEngine, event bus and echo tool. The two
+  model rounds each requested 4096 output tokens. A second prompt raised
+  ValueError on admission before any additional HTTP request. Production
+  provider registration must cover both shared and tenant-specific runtimes.
+
+To repeat, run each app in a separate Python process. Bind an account for
+each request. Use an HTTP mock transport with tool calling enabled, 10 input
+and 5 output tokens per response, a synthetic rate of 1 per input and 2 per
+output token and a request ceiling of 3 or 2 respectively. Check alternating
+reserved/reported snapshots followed by one denial, totals of 45 and 30
+tokens, and synthetic spend of 60 and 40. Check the two chat rounds share a
+request ID and no prompt appears in the journal.
+
+CI covers the underlying concurrent tenant isolation, tool-loop admission,
+parallel workflow propagation and stubbed Bedrock contract separately.
+Live credentials, real model execution, consumer authentication, persistence
+and production service wiring remain unverified.

@@ -19,6 +19,7 @@ from mellivor_kernel.events import Event, EventBus
 from mellivor_kernel.execution.engine import ExecutionEngine
 from mellivor_kernel.execution.request import ExecutionRequest
 from mellivor_kernel.execution.result import ExecutionResult
+from mellivor_kernel.finops.attribution import worker_context, workflow_scope
 from mellivor_kernel.memory import MemoryEntry, MemoryStore
 from mellivor_kernel.workflow.clock import Clock, SystemClock
 from mellivor_kernel.workflow.context import WorkflowContext
@@ -143,7 +144,8 @@ class WorkflowEngine:
         step_results: dict[str, ExecutionResult] = {}
         running_context = context
         for unit in _group_into_units(definition.steps, execution_options):
-            unit_results = self._run_unit(unit, running_context, execution_options)
+            with workflow_scope(workflow.workflow_id):
+                unit_results = self._run_unit(unit, running_context, execution_options)
 
             step_results.update(unit_results)
             running_context = dataclasses.replace(running_context, step_results=dict(step_results))
@@ -231,7 +233,9 @@ class WorkflowEngine:
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_step: dict[Future[ExecutionResult], WorkflowStep] = {
-                executor.submit(self._resolve_and_execute_step, step, context, options): step
+                executor.submit(
+                    worker_context().run, self._resolve_and_execute_step, step, context, options
+                ): step
                 for step in group
             }
             stopped = False

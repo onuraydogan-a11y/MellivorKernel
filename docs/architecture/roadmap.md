@@ -382,7 +382,7 @@ never for age, sprint count, marketing, research, or naming cleanup. See the
 
 Status: experimental implementation under [ADR-0029](../adr/0029-finops.md).
 Managed synchronous dispatch, SQLite accounting and text Bedrock Converse
-are available for evaluation. Consumer validation and rollout remain open.
+are available for evaluation. [Offline consumer checks](../reviews/enterprise-ai-finops-architecture-challenge.md#offline-integration-evidence-2026-12-13) cover Denge and Mellivor One. Live validation and rollout remain open.
 P1 cost-aware routing is experimental under [ADR-0030](../adr/0030-cost-aware-routing.md).
 Scoped analytics and invoice variance are experimental under [ADR-0031](../adr/0031-finops-analytics.md).
 
