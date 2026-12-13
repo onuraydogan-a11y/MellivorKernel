@@ -3,12 +3,18 @@
 from collections.abc import Mapping
 from decimal import Decimal
 
-from mellivor_kernel._budget import Budget
+from typing import Protocol
 from mellivor_kernel._policy import InferenceContext, InferencePolicy, evaluate_policies
 from mellivor_kernel._pricing import TokenPrice
 from mellivor_kernel._usage import normalize_provider_usage
 from mellivor_kernel._usage_ledger import SQLiteUsageLedger, UsageRecord
 from mellivor_kernel.providers.base import BaseProvider
+
+
+class BudgetAccount(Protocol):
+    def reserve(self, attempt_id: str, estimate: Decimal) -> None: ...
+
+    def settle(self, attempt_id: str, actual: Decimal) -> None: ...
 
 
 def invoke_metered(
@@ -17,7 +23,7 @@ def invoke_metered(
     *,
     context: InferenceContext,
     policies: tuple[InferencePolicy, ...],
-    budget: Budget,
+    budget: BudgetAccount,
     price: TokenPrice,
     reservation: Decimal,
     ledger: SQLiteUsageLedger,
