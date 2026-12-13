@@ -376,3 +376,79 @@ promotion gate passes, product/deployment ownership decisions remain in force,
 and v2.0 opens only for an evidence-backed unavoidable stable-contract break —
 never for age, sprint count, marketing, research, or naming cleanup. See the
 [Sprint 41 maturity review](../reviews/sprint41-v1x-architecture-maturity-review.md).
+
+
+## Enterprise AI FinOps — P0 product-owner priority (2026-12-13)
+
+Status: approved roadmap priority; architecture challenge and implementation
+ADR pending. Not implemented or released. This is new consumer-driven work
+after Sprint 42, not a change to historical release scope.
+
+Drivers: enterprise commercialization of Kernel-based solutions, centralized
+AI spend governance for corporate customers, and Denge and Mellivor One as
+initial consuming applications. Kernel must provide provider-neutral usage
+accounting and enforceable cost-control primitives as a core capability,
+not an optional provider-specific plugin.
+
+### Delivery order and acceptance gates
+
+1. **P0 — Architecture and usage metering:** audit existing provider response,
+   execution, tool-loop and observability contracts; define normalized usage
+   records (input/output/cache/reasoning tokens where reported, requests,
+   model/provider/region, request/run/workflow/agent correlation, tenant,
+   application, user and cost-center identifiers). Distinguish missing usage
+   from zero; account for retries, failures, streaming and duplicate events.
+   Establish durable, idempotent ledger and injectable storage contracts.
+   Preserve stable v1.x contracts where possible; ADR before implementation.
+2. **P0 — Pricing and cost engine:** versioned effective-dated pricing by
+   provider/model/region/currency and usage category; decimal arithmetic,
+   estimated versus reported versus reconciled costs; preserve historic
+   rates and corrections. Support customer-owned provider accounts and
+   configurable local-model costs.
+3. **P0 — Budget and quota enforcement:** hierarchical tenant, department,
+   cost center, application, user and provider/model budgets; daily/weekly/
+   monthly windows; token/request/spend limits; warning and hard-stop modes.
+   Atomically reserve estimated maximum cost before external calls and settle
+   against actual usage afterward; concurrency, retries, cancellation,
+   unknown prices, outstanding reservations and fail-closed policies must
+   be tested. Apply to each billable tool-loop/model attempt, not only the
+   outer run. Configurable thresholds, audit records and explicit overrides.
+4. **P0 — Consumer interfaces:** scoped usage/cost queries, budget status,
+   policy decisions, alert events and export interfaces. Kernel Studio owns
+   the Usage & Costs UI; consumers own authentication, tenancy mapping,
+   deployment storage, dashboards and billing integrations. No business
+   logic or UI inside the headless Kernel.
+5. **P0 — Amazon Bedrock provider:** optional AWS SDK adapter behind existing
+   provider abstraction; customer-owned credentials via existing secret
+   boundaries, region/model configuration, normalized usage and cost
+   accounting, mocked SDK tests. Metering and enforcement foundation precedes
+   production Bedrock rollout. Validate with Denge and Mellivor One.
+6. **P1 — Cost-aware routing:** configurable model eligibility, quality,
+   latency, region and security policies, budget-aware selection and
+   failover. No downgrade that violates safety, residency or required model
+   capabilities. Record routing rationale and all billable attempts.
+7. **P1 — Enterprise FinOps analytics:** forecasting, anomaly alerts,
+   allocation/showback/chargeback, invoice reconciliation, export and audit
+   support. Application subscription plans, customer invoicing, revenue and
+   margin analytics remain consuming-product responsibilities.
+
+### Enterprise acceptance criteria
+
+- Provider-independent coverage for Claude, OpenAI, Gemini, LocalProvider
+  and Bedrock; future adapters follow the same contracts.
+- Tenant isolation, scoped access, opaque attribution IDs, auditable policy
+  changes, no prompt/response content or secrets in cost records by default.
+- Deterministic tests for pricing changes, concurrent budget reservations,
+  duplicate settlement, failed calls, multi-step workflows and tool loops.
+- Explicit estimates and uncertainty where providers omit usage; reconcile
+  provider invoices without rewriting immutable historical records.
+- Existing lint, formatting, type-check and test gates must pass; document
+  API compatibility, operational failure modes and consumer integration.
+- Enterprise positioning: provider-agnostic AI control plane combining
+  orchestration, security, governance, observability and AI FinOps.
+  Connect any AI. Control every execution. Govern every cost.
+
+The next architecture challenge should establish the narrowest reusable
+Kernel contracts and collect concrete consumer integration evidence before
+assigning implementation sprint numbers. This priority supersedes the prior
+absence of an approved feature backlog without reopening completed sprints.
